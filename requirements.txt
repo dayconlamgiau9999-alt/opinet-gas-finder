@@ -1,0 +1,9 @@
+# 필수
+requests>=2.31,<3
+
+# 지도 (선택 사항이지만 설치 권장 — 없어도 앱은 실행됨)
+folium>=0.15            # 대화형 HTML 지도를 만들어 브라우저로 열기
+tkintermapview>=1.29    # tkinter 창 안에 OpenStreetMap 지도 표시
+
+# .exe 패키징
+pyinstaller>=6.3

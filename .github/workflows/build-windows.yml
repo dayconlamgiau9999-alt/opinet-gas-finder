@@ -1,0 +1,95 @@
+# GitHub의 Windows 서버에서 OpinetGasFinder.exe를 빌드하고 Releases에 게시.
+#   - v1.0.0 형식의 태그 푸시  -> 빌드 + .exe와 .zip이 포함된 Release 생성
+#   - Actions > Build Windows EXE > Run workflow -> 빌드만 (Artifacts에서 다운로드)
+name: Build Windows EXE
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # Release 생성에 필요
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 라이브러리 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 테스트 실행
+        run: python -m unittest discover -s tests -v
+
+      # 선택 사항: 저장소에 OPINET_API_KEY 시크릿이 있으면 .exe에 포함해 실제 데이터를 표시.
+      # 주의: .exe를 내려받은 사람은 누구나 키를 추출할 수 있음. 시크릿이 없으면 샘플 데이터로 실행.
+      - name: API 키 포함 (시크릿이 있는 경우)
+        shell: pwsh
+        env:
+          OPINET_API_KEY: ${{ secrets.OPINET_API_KEY }}
+        run: |
+          if ($env:OPINET_API_KEY) {
+            "OPINET_API_KEY=$($env:OPINET_API_KEY)" | Out-File -Encoding utf8NoBOM bundled.env
+            "EXTRA_DATA=--add-data=bundled.env;." | Out-File -Append -Encoding utf8NoBOM $env:GITHUB_ENV
+            Write-Host "API 키를 포함했습니다."
+          } else {
+            Write-Host "OPINET_API_KEY 시크릿 없음 -> .exe는 샘플 데이터를 사용합니다."
+          }
+
+      - name: Build .exe (PyInstaller)
+        shell: pwsh
+        run: |
+          $extra = @()
+          if ($env:EXTRA_DATA) { $extra += $env:EXTRA_DATA }
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name OpinetGasFinder `
+            --collect-all folium --collect-all branca --collect-all tkintermapview `
+            @extra app.py
+
+      - name: .exe 실행 테스트 (자동으로 열고 닫음)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\selftest"
+          Copy-Item dist\OpinetGasFinder.exe $dir
+          $p = Start-Process "$dir\OpinetGasFinder.exe" -ArgumentList "--self-test" -PassThru -Wait
+          Get-Content "$dir\data\selftest.txt"
+          if ($p.ExitCode -ne 0) { throw "자체 테스트 실패 (exit $($p.ExitCode))" }
+
+      - name: 다운로드용 .zip 패키징
+        shell: pwsh
+        run: |
+          $pkg = New-Item -ItemType Directory -Force "pkg\OpinetGasFinder"
+          Copy-Item dist\OpinetGasFinder.exe $pkg
+          Copy-Item packaging\README.txt $pkg
+          Copy-Item .env.example $pkg
+          Compress-Archive -Path "pkg\OpinetGasFinder" -DestinationPath dist\OpinetGasFinder-Windows.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpinetGasFinder-Windows
+          path: |
+            dist/OpinetGasFinder.exe
+            dist/OpinetGasFinder-Windows.zip
+
+      - name: Release 생성
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/OpinetGasFinder.exe
+            dist/OpinetGasFinder-Windows.zip
+          body: |
+            **`OpinetGasFinder.exe`를 내려받아 더블클릭하면 바로 실행됩니다.** Python이나 별도 설치가 필요 없습니다.
+
+            "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요.
+            처음 실행할 때 창이 뜨기까지 5~15초 정도 걸릴 수 있습니다.

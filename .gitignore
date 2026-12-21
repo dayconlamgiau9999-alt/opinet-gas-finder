@@ -1,0 +1,10 @@
+.env
+data/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+.venv/
+venv/
+bundled.env
